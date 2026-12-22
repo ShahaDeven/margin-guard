@@ -38,7 +38,7 @@ python -m margin_guard.coordinator --replay evals/results/decisions.json
 
 # The console
 uvicorn margin_guard.api:app --port 8000
-cd frontend && npm install && npm run dev      # second terminal: http://localhost:5174
+cd frontend && npm install && npm run dev      # second terminal: http://localhost:5001
 ```
 
 `seed --reset` refuses while the API server has the database open (Windows locks the file):

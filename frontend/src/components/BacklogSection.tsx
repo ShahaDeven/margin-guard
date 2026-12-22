@@ -1,10 +1,39 @@
 import { Fragment, useEffect, useState } from 'react'
 
 import { api } from '../lib/api'
+import { cents, type CsvValue, downloadCsv, percent, slugPart, today } from '../lib/csv'
 import { materialLabel, pct, shortDate, unitPrice, usd } from '../lib/format'
 import type { Backlog, BacklogOrder } from '../lib/types'
 import { Button } from './Button'
 import { FIGURE } from './MarginBar'
+
+/** CSV columns for orders still to buy: one row per line and material, with the order's figures repeated. */
+const ORDER_CSV_HEADERS = [
+  'Quote', 'Customer ID', 'Customer', 'Ordered on', 'Material buy date', 'Bought early on', 'Buy before',
+  'Order value (USD)', 'Margin floor (%)', 'Margin as ordered (%)', 'Margin at buy (%)', 'Below floor',
+  'Order absorbing (USD)', 'Buy now saves (USD)', 'Line', 'Part', 'Material ID', 'Material', 'Pounds',
+  '$/lb as ordered', '$/lb today', '$/lb at buy', 'Cost change from', 'Change status', 'Line absorbing (USD)',
+]
+
+function orderCsvRows(o: BacklogOrder): CsvValue[][] {
+  const order: CsvValue[] = [
+    o.quote_id, o.customer_id, o.customer_name, o.ordered_date, o.material_buy_date, o.material_bought_on, o.buy_before,
+    cents(o.revenue_usd), percent(o.margin_floor), percent(o.margin_as_ordered), percent(o.margin_at_buy),
+    o.below_floor ? 'yes' : 'no', cents(o.absorbing_usd), cents(o.buy_now_saves_usd),
+  ]
+  if (!o.lines.length) return [order]
+  return o.lines.map((l) => {
+    const c = o.changes.find((x) => x.material_id === l.material_id)
+    return [
+      ...order, l.line_id, l.part_name, l.material_id, materialLabel(l.material_id), Math.round(l.lb * 100) / 100,
+      l.cost_as_ordered, l.cost_today, l.cost_at_buy, c?.effective_date ?? null,
+      c ? (c.after_today ? 'still to come' : 'already in effect') : 'no move', cents(l.absorbing_usd),
+    ]
+  })
+}
+
+const exportOrders = (orders: BacklogOrder[], name: string) =>
+  downloadCsv(name, ORDER_CSV_HEADERS, orders.flatMap(orderCsvRows))
 
 const head = 'border-b border-rule px-4 py-3 text-[13px] font-medium text-ink-dim'
 const cell = 'border-b border-rule-soft px-4 py-3'
@@ -60,6 +89,9 @@ export function BacklogSection({ version, onViewQuote, run, focusQuote }: {
           {r.below_floor ? <>, and {r.below_floor} will land below {r.below_floor === 1 ? 'its' : 'their'} floor</> : null}.
           {r.gaining_usd ? <> Decreases give {usd(r.gaining_usd)} back on others.</> : null}
         </p>
+        <button type="button" className={`${link} mt-3`} onClick={() => exportOrders(sorted, `leakage-orders-to-buy-${today()}`)}>
+          Export all {r.orders.length} orders to CSV
+        </button>
       </div>
 
       {buyable.length ? (
@@ -184,7 +216,10 @@ function Detail({ o, onViewQuote }: { o: BacklogOrder; onViewQuote: (quoteId: st
             ))}
           </tbody>
         </table>
-        <button type="button" className={`${link} mt-2`} onClick={() => onViewQuote(o.quote_id)}>Open {o.quote_id} in shop data</button>
+        <div className="mt-2 flex gap-4">
+          <button type="button" className={link} onClick={() => onViewQuote(o.quote_id)}>Open {o.quote_id} in shop data</button>
+          <button type="button" className={link} onClick={() => exportOrders([o], `leakage-order-${slugPart(o.quote_id)}`)}>Export CSV</button>
+        </div>
       </td>
     </tr>
   )

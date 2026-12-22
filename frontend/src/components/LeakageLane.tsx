@@ -1,5 +1,6 @@
 import { Fragment, useState } from 'react'
 
+import { cents, type CsvValue, downloadCsv, percent, slugPart, today } from '../lib/csv'
 import { materialLabel, pct, shortDate, usd } from '../lib/format'
 import type { HistoryRow, Leakage, LeakageJob } from '../lib/types'
 import { BacklogSection } from './BacklogSection'
@@ -21,6 +22,34 @@ type Filter =
   | { kind: 'month'; month: string; label: string }
 
 export type LeakageTab = 'orders' | 'leaked'
+
+/** CSV columns for leaked jobs: one row per quote line and material, with the job's figures repeated. */
+const JOB_CSV_HEADERS = [
+  'Quote', 'Customer ID', 'Customer', 'Quoted on', 'Ordered on', 'Revenue (USD)',
+  'Margin floor (%)', 'Margin as quoted (%)', 'Margin as ordered (%)', 'Below floor', 'Price locked', 'Price lock until',
+  'Job leaked (USD)', 'Line', 'Part ID', 'Part', 'Material ID', 'Material', 'Qty', 'Lb per unit', 'Scrap rate',
+  '$/lb at quote', 'Quote cost from', 'Quote cost supplier', '$/lb at order', 'Order cost from', 'Order cost supplier',
+  'Line leaked (USD)',
+]
+
+const source = (row: HistoryRow | null) => [row?.effective_date ?? null, row ? (row.vendor_name ?? 'shop entry') : null]
+
+function jobCsvRows(j: LeakageJob): CsvValue[][] {
+  const job: CsvValue[] = [
+    j.quote_id, j.customer_id, j.customer_name, j.issued_date, j.ordered_date, cents(j.revenue_usd),
+    percent(j.margin_floor), percent(j.margin_quoted), percent(j.margin_realized),
+    j.margin_realized < j.margin_floor ? 'yes' : 'no', j.price_locked ? 'yes' : 'no', j.price_lock_until,
+    cents(j.leak_usd),
+  ]
+  if (!j.trace.length) return [job]
+  return j.trace.map((t) => [
+    ...job, t.line_id, t.part_id, t.part_name, t.material_id, materialLabel(t.material_id), t.qty, t.lb_per_unit, t.scrap_rate,
+    t.cost_at_quote, ...source(t.quote_row), t.cost_at_order, ...source(t.order_row), cents(t.leak_usd),
+  ])
+}
+
+const exportJobs = (jobs: LeakageJob[], name: string) =>
+  downloadCsv(name, JOB_CSV_HEADERS, jobs.flatMap(jobCsvRows))
 
 const monthName = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString('en-US', { month: 'long' })
 
@@ -118,6 +147,10 @@ export function LeakageLane({ r, onViewQuote, focusMaterial }: {
               Show the {r.jobs_locked} price-locked jobs
             </button>
           ) : null}
+          <button type="button" className={link}
+            onClick={() => exportJobs(r.jobs.filter((j) => j.leak_usd !== 0).sort(byLeak), `leakage-already-leaked-${today()}`)}>
+            Export all to CSV
+          </button>
         </div>
         <p className="mt-3 text-[13px] text-ink-dim">
           {r.assumption} Every dollar comes from a change that took effect inside the quote's window, when a revised quote
@@ -210,6 +243,7 @@ export function LeakageLane({ r, onViewQuote, focusMaterial }: {
                             {isOpen ? 'Hide trace' : 'Trace'}
                           </button>
                           <button type="button" className={link} onClick={() => onViewQuote(j.quote_id)}>Open in shop data</button>
+                          <button type="button" className={link} onClick={() => exportJobs([j], `leakage-${slugPart(j.quote_id)}`)}>Export CSV</button>
                         </div>
                       </td>
                       <td className={cell}>
